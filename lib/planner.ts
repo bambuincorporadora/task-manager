@@ -1,7 +1,7 @@
 import {
+  Prisma,
   TaskPriority,
   type CalendarBusySlot,
-  type Prisma,
   type WorkInterval,
   type WorkSchedule
 } from "@prisma/client";
@@ -52,23 +52,37 @@ export async function getOrCreateSchedule(userId: string) {
     return existing;
   }
 
-  return prisma.workSchedule.create({
-    data: {
-      userId,
-      timezone: "America/Sao_Paulo",
-      startMinute: 480,
-      endMinute: 1080,
-      intervals: {
-        create: {
-          label: "Almoco",
-          startMinute: 720,
-          endMinute: 780,
-          kind: "BREAK"
+  try {
+    return await prisma.workSchedule.create({
+      data: {
+        userId,
+        timezone: "America/Sao_Paulo",
+        startMinute: 480,
+        endMinute: 1080,
+        intervals: {
+          create: {
+            label: "Almoco",
+            startMinute: 720,
+            endMinute: 780,
+            kind: "BREAK"
+          }
         }
-      }
-    },
-    include: { intervals: true }
-  });
+      },
+      include: { intervals: true }
+    });
+  } catch (error) {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === "P2002"
+    ) {
+      return prisma.workSchedule.findUniqueOrThrow({
+        where: { userId },
+        include: { intervals: true }
+      });
+    }
+
+    throw error;
+  }
 }
 
 export async function generatePlanForDate(userId: string, date: string, source: "MANUAL" | "REPLAN") {
