@@ -1,0 +1,10 @@
+.next
+node_modules
+.env
+.env.local
+dist
+coverage
+prisma/dev.db
+*.log
+.tmp-dev-stdout.log
+.tmp-dev-stderr.log
