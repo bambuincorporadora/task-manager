@@ -36,6 +36,35 @@ export async function PATCH(
       throw new Error("Task not found");
     }
 
+    if (
+      payload.remainingMinutes !== undefined &&
+      payload.durationMinutes !== undefined &&
+      payload.remainingMinutes > payload.durationMinutes
+    ) {
+      throw new Error("Remaining minutes cannot exceed total duration");
+    }
+
+    if (
+      payload.remainingMinutes !== undefined &&
+      payload.durationMinutes === undefined &&
+      payload.remainingMinutes > existing.durationMinutes
+    ) {
+      throw new Error("Remaining minutes cannot exceed total duration");
+    }
+
+    if (payload.projectId) {
+      const project = await prisma.project.findFirst({
+        where: {
+          id: payload.projectId,
+          userId: user.id
+        }
+      });
+
+      if (!project) {
+        throw new Error("Project not found");
+      }
+    }
+
     const task = await prisma.task.update({
       where: { id },
       data: {

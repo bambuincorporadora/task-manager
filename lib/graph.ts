@@ -1,6 +1,7 @@
+import { type MicrosoftAccount } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { getEnv } from "@/lib/env";
-import { endOfDay, startOfDay } from "@/lib/time";
+import { zonedDayRange } from "@/lib/time";
 
 type TokenResponse = {
   access_token: string;
@@ -13,8 +14,8 @@ type GraphEvent = {
   id: string;
   subject: string;
   isAllDay: boolean;
-  start: { dateTime: string };
-  end: { dateTime: string };
+  start: { dateTime: string; timeZone?: string };
+  end: { dateTime: string; timeZone?: string };
 };
 
 export function createMicrosoftAuthUrl(state: string) {
@@ -74,7 +75,11 @@ export async function fetchMicrosoftProfile(accessToken: string) {
   };
 }
 
-export async function fetchOutlookBusySlots(userId: string, date: string) {
+export async function fetchOutlookBusySlots(
+  userId: string,
+  date: string,
+  timeZone: string
+) {
   const account = await prisma.microsoftAccount.findUnique({
     where: { userId }
   });
@@ -83,19 +88,42 @@ export async function fetchOutlookBusySlots(userId: string, date: string) {
     return [];
   }
 
+  const accessToken = await ensureMicrosoftAccessToken(account);
+  const range = zonedDayRange(date, timeZone);
+
+  try {
+    return await syncBusySlots(userId, date, timeZone, accessToken, range.start, range.end);
+  } catch (error) {
+    if (isAuthError(error) && account.refreshToken) {
+      const refreshed = await refreshMicrosoftAccessToken(account);
+      return syncBusySlots(userId, date, timeZone, refreshed.accessToken, range.start, range.end);
+    }
+
+    throw error;
+  }
+}
+
+async function syncBusySlots(
+  userId: string,
+  date: string,
+  timeZone: string,
+  accessToken: string,
+  start: Date,
+  end: Date
+) {
   const response = await fetch(
-    `https://graph.microsoft.com/v1.0/me/calendarView?startDateTime=${encodeURIComponent(startOfDay(date).toISOString())}&endDateTime=${encodeURIComponent(endOfDay(date).toISOString())}&$select=id,subject,start,end,isAllDay`,
+    `https://graph.microsoft.com/v1.0/me/calendarView?startDateTime=${encodeURIComponent(start.toISOString())}&endDateTime=${encodeURIComponent(end.toISOString())}&$select=id,subject,start,end,isAllDay`,
     {
       headers: {
-        Authorization: `Bearer ${account.accessToken}`,
-        Prefer: 'outlook.timezone="E. South America Standard Time"'
+        Authorization: `Bearer ${accessToken}`,
+        Prefer: 'outlook.timezone="UTC"'
       },
       cache: "no-store"
     }
   );
 
   if (!response.ok) {
-    throw new Error("Failed to fetch Outlook events");
+    throw new Error(`Failed to fetch Outlook events (${response.status})`);
   }
 
   const payload = (await response.json()) as { value: GraphEvent[] };
@@ -103,8 +131,8 @@ export async function fetchOutlookBusySlots(userId: string, date: string) {
     userId,
     externalId: event.id,
     title: event.subject || "Evento sem titulo",
-    startAt: new Date(event.start.dateTime),
-    endAt: new Date(event.end.dateTime),
+    startAt: parseGraphDateTime(event.start.dateTime),
+    endAt: parseGraphDateTime(event.end.dateTime),
     isAllDay: event.isAllDay
   }));
 
@@ -113,8 +141,8 @@ export async function fetchOutlookBusySlots(userId: string, date: string) {
       where: {
         userId,
         startAt: {
-          gte: startOfDay(date),
-          lte: endOfDay(date)
+          gte: start,
+          lte: end
         }
       }
     }),
@@ -131,10 +159,76 @@ export async function fetchOutlookBusySlots(userId: string, date: string) {
     where: {
       userId,
       startAt: {
-        gte: startOfDay(date),
-        lte: endOfDay(date)
+        gte: start,
+        lte: end
       }
     },
     orderBy: { startAt: "asc" }
   });
+}
+
+async function ensureMicrosoftAccessToken(account: MicrosoftAccount) {
+  if (!account.expiresAt || account.expiresAt.getTime() > Date.now() + 60_000) {
+    return account.accessToken;
+  }
+
+  if (!account.refreshToken) {
+    return account.accessToken;
+  }
+
+  const refreshed = await refreshMicrosoftAccessToken(account);
+  return refreshed.accessToken;
+}
+
+async function refreshMicrosoftAccessToken(account: MicrosoftAccount) {
+  const env = getEnv();
+  if (!account.refreshToken) {
+    throw new Error("Missing Microsoft refresh token");
+  }
+
+  const body = new URLSearchParams({
+    client_id: env.MICROSOFT_CLIENT_ID,
+    client_secret: env.MICROSOFT_CLIENT_SECRET,
+    refresh_token: account.refreshToken,
+    grant_type: "refresh_token",
+    scope: env.MICROSOFT_SCOPE
+  });
+
+  const response = await fetch(
+    `https://login.microsoftonline.com/${env.MICROSOFT_TENANT_ID}/oauth2/v2.0/token`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error("Failed to refresh Microsoft access token");
+  }
+
+  const token = (await response.json()) as TokenResponse;
+  const updated = await prisma.microsoftAccount.update({
+    where: { userId: account.userId },
+    data: {
+      accessToken: token.access_token,
+      refreshToken: token.refresh_token ?? account.refreshToken,
+      expiresAt: token.expires_in ? new Date(Date.now() + token.expires_in * 1000) : null,
+      scope: token.scope
+    }
+  });
+
+  return updated;
+}
+
+function parseGraphDateTime(dateTime: string) {
+  if (/[zZ]$|[+-]\d{2}:\d{2}$/.test(dateTime)) {
+    return new Date(dateTime);
+  }
+
+  return new Date(`${dateTime}Z`);
+}
+
+function isAuthError(error: unknown) {
+  return error instanceof Error && /\(401\)|\(403\)/.test(error.message);
 }

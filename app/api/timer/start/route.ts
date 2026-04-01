@@ -15,9 +15,30 @@ export async function POST(request: Request) {
     const user = await requireUser();
     const payload = startTimerSchema.parse(await request.json());
 
-    await prisma.activeTimer.deleteMany({
+    const existingTimer = await prisma.activeTimer.findUnique({
       where: { userId: user.id }
     });
+
+    if (existingTimer) {
+      throw new Error("There is already an active timer");
+    }
+
+    if (payload.taskId) {
+      const task = await prisma.task.findFirst({
+        where: {
+          id: payload.taskId,
+          userId: user.id
+        }
+      });
+
+      if (!task) {
+        throw new Error("Task not found for timer");
+      }
+
+      if (task.status === "COMPLETED") {
+        throw new Error("Completed tasks cannot start a timer");
+      }
+    }
 
     const activeTimer = await prisma.activeTimer.create({
       data: {

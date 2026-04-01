@@ -34,6 +34,31 @@ export async function PUT(request: Request) {
       throw new Error("Invalid workday range");
     }
 
+    const normalizedIntervals = [...payload.intervals].sort(
+      (left, right) => left.startMinute - right.startMinute
+    );
+
+    for (const interval of normalizedIntervals) {
+      if (interval.startMinute >= interval.endMinute) {
+        throw new Error("Invalid interval range");
+      }
+
+      if (
+        interval.startMinute < payload.startMinute ||
+        interval.endMinute > payload.endMinute
+      ) {
+        throw new Error("Intervals must be inside the workday");
+      }
+    }
+
+    for (let index = 1; index < normalizedIntervals.length; index += 1) {
+      const previous = normalizedIntervals[index - 1];
+      const current = normalizedIntervals[index];
+      if (current.startMinute < previous.endMinute) {
+        throw new Error("Intervals cannot overlap");
+      }
+    }
+
     const schedule = await getOrCreateSchedule(user.id);
     const updated = await prisma.workSchedule.update({
       where: { id: schedule.id },
@@ -43,7 +68,7 @@ export async function PUT(request: Request) {
         timezone: payload.timezone,
         intervals: {
           deleteMany: {},
-          create: payload.intervals
+          create: normalizedIntervals
         }
       },
       include: { intervals: true }

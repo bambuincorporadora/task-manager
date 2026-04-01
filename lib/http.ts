@@ -10,13 +10,15 @@ export function badRequest(message: string, details?: unknown) {
 }
 
 export function handleRouteError(error: unknown) {
+  console.error("Route error:", error);
+
   if (error instanceof ZodError) {
     return badRequest("Invalid payload", error.flatten());
   }
 
   if (error instanceof Error) {
-    return badRequest(error.message);
+    return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
-  return badRequest("Unexpected error");
+  return NextResponse.json({ error: "Unexpected error" }, { status: 500 });
 }

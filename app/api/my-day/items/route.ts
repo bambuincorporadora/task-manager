@@ -46,6 +46,21 @@ export async function POST(request: Request) {
   try {
     const user = await requireUser();
     const payload = myDayItemSchema.parse(await request.json());
+    const task = await prisma.task.findFirst({
+      where: {
+        id: payload.taskId,
+        userId: user.id
+      }
+    });
+
+    if (!task) {
+      throw new Error("Task not found");
+    }
+
+    if (task.status === "COMPLETED") {
+      throw new Error("Completed tasks cannot be added to My Day");
+    }
+
     const item = await prisma.myDayItem.create({
       data: {
         userId: user.id,

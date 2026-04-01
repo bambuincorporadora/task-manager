@@ -19,52 +19,51 @@ export async function POST() {
       Math.round((endedAt.getTime() - activeTimer.startedAt.getTime()) / 60000)
     );
 
-    const entry = await prisma.timeEntry.create({
-      data: {
-        userId: user.id,
-        taskId: activeTimer.taskId,
-        type: activeTimer.type,
-        label: activeTimer.label,
-        startedAt: activeTimer.startedAt,
-        endedAt,
-        durationMinutes
-      },
-      include: {
-        task: {
-          select: {
-            title: true
+    const entry = await prisma.$transaction(async (tx) => {
+      const createdEntry = await tx.timeEntry.create({
+        data: {
+          userId: user.id,
+          taskId: activeTimer.taskId,
+          type: activeTimer.type,
+          label: activeTimer.label,
+          startedAt: activeTimer.startedAt,
+          endedAt,
+          durationMinutes
+        },
+        include: {
+          task: {
+            select: {
+              title: true
+            }
           }
         }
-      }
-    });
-
-    await prisma.activeTimer.delete({
-      where: { userId: user.id }
-    });
-
-    if (activeTimer.taskId) {
-      await prisma.task.update({
-        where: { id: activeTimer.taskId },
-        data: {
-          remainingMinutes: {
-            decrement: Math.min(durationMinutes, 1000000)
-          },
-          status: "IN_PROGRESS"
-        }
-      }).catch(() => undefined);
-
-      const task = await prisma.task.findUnique({
-        where: { id: activeTimer.taskId },
-        select: { remainingMinutes: true }
       });
 
-      if (task && task.remainingMinutes < 0) {
-        await prisma.task.update({
+      if (activeTimer.taskId && activeTimer.type === "TASK") {
+        const task = await tx.task.findUnique({
           where: { id: activeTimer.taskId },
-          data: { remainingMinutes: 0 }
+          select: { remainingMinutes: true }
         });
+
+        if (task) {
+          const nextRemaining = Math.max(task.remainingMinutes - durationMinutes, 0);
+          await tx.task.update({
+            where: { id: activeTimer.taskId },
+            data: {
+              remainingMinutes: nextRemaining,
+              status: nextRemaining === 0 ? "COMPLETED" : "IN_PROGRESS",
+              completedAt: nextRemaining === 0 ? endedAt : null
+            }
+          });
+        }
       }
-    }
+
+      await tx.activeTimer.delete({
+        where: { userId: user.id }
+      });
+
+      return createdEntry;
+    });
 
     return ok(entry);
   } catch (error) {

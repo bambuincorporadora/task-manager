@@ -39,6 +39,27 @@ export async function POST(request: Request) {
   try {
     const user = await requireUser();
     const payload = createTaskSchema.parse(await request.json());
+
+    if (
+      payload.remainingMinutes !== undefined &&
+      payload.remainingMinutes > payload.durationMinutes
+    ) {
+      throw new Error("Remaining minutes cannot exceed total duration");
+    }
+
+    if (payload.projectId) {
+      const project = await prisma.project.findFirst({
+        where: {
+          id: payload.projectId,
+          userId: user.id
+        }
+      });
+
+      if (!project) {
+        throw new Error("Project not found");
+      }
+    }
+
     const task = await prisma.task.create({
       data: {
         userId: user.id,
@@ -53,6 +74,14 @@ export async function POST(request: Request) {
         isImportant: payload.isImportant,
         isUrgent: payload.isUrgent,
         dueDate: payload.dueDate ? new Date(payload.dueDate) : null
+      },
+      include: {
+        project: {
+          select: {
+            id: true,
+            name: true
+          }
+        }
       }
     });
     return ok(task, { status: 201 });

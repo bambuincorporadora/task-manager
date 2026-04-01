@@ -3,7 +3,8 @@ import { z } from "zod";
 import { requireUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { handleRouteError, ok } from "@/lib/http";
-import { parseDateParam } from "@/lib/time";
+import { getOrCreateSchedule } from "@/lib/planner";
+import { minuteToDate, parseDateParam } from "@/lib/time";
 
 const quickEntrySchema = z.object({
   date: z.string(),
@@ -19,10 +20,23 @@ export async function POST(request: Request) {
   try {
     const user = await requireUser();
     const payload = quickEntrySchema.parse(await request.json());
+    const schedule = await getOrCreateSchedule(user.id);
     const date = parseDateParam(payload.date);
-    const startAt = new Date(`${date}T00:00:00`);
-    startAt.setMinutes(payload.startMinute);
+    const startAt = minuteToDate(date, payload.startMinute, schedule.timezone);
     const endedAt = new Date(startAt.getTime() + payload.durationMinutes * 60000);
+
+    if (payload.taskId) {
+      const task = await prisma.task.findFirst({
+        where: {
+          id: payload.taskId,
+          userId: user.id
+        }
+      });
+
+      if (!task) {
+        throw new Error("Task not found for quick entry");
+      }
+    }
 
     const entry = await prisma.timeEntry.create({
       data: {

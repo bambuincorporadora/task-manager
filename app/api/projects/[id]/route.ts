@@ -17,11 +17,16 @@ export async function PATCH(
     const payload = updateProjectSchema.parse(await request.json());
     const { id } = await params;
 
-    const project = await prisma.project.updateMany({
-      where: {
-        id,
-        userId: user.id
-      },
+    const existing = await prisma.project.findFirst({
+      where: { id, userId: user.id }
+    });
+
+    if (!existing) {
+      throw new Error("Project not found");
+    }
+
+    const project = await prisma.project.update({
+      where: { id },
       data: payload
     });
 

@@ -82,7 +82,7 @@ export function Dashboard({
   async function refreshData() {
     const response = await fetch(`/api/dashboard?date=${data.date}`);
     if (!response.ok) {
-      setStatus("Falha ao atualizar dados.");
+      setStatus(await readErrorMessage(response, "Falha ao atualizar dados."));
       return;
     }
     setData(await response.json());
@@ -100,7 +100,7 @@ export function Dashboard({
           projectPhase: taskForm.projectPhase || null
         })
       });
-      if (!response.ok) return void setStatus("Falha ao criar tarefa.");
+      if (!response.ok) return void setStatus(await readErrorMessage(response, "Falha ao criar tarefa."));
       setTaskForm({
         title: "",
         description: "",
@@ -126,7 +126,7 @@ export function Dashboard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(projectForm)
       });
-      if (!response.ok) return void setStatus("Falha ao criar projeto.");
+      if (!response.ok) return void setStatus(await readErrorMessage(response, "Falha ao criar projeto."));
       setProjectForm({ name: "", description: "" });
       setStatus("Projeto criado.");
       await refreshData();
@@ -147,7 +147,7 @@ export function Dashboard({
           sortOrder: data.myDayItems.length
         })
       });
-      if (!response.ok) return void setStatus("Falha ao adicionar ao Meu Dia.");
+      if (!response.ok) return void setStatus(await readErrorMessage(response, "Falha ao adicionar ao Meu Dia."));
       setStatus("Atividade adicionada ao Meu Dia.");
       setMyDayForm((current) => ({ ...current, notes: "" }));
       await refreshData();
@@ -157,7 +157,7 @@ export function Dashboard({
   function removeMyDayItem(id: string) {
     runAsync(async () => {
       const response = await fetch(`/api/my-day/items/${id}`, { method: "DELETE" });
-      if (!response.ok) return void setStatus("Falha ao remover item.");
+      if (!response.ok) return void setStatus(await readErrorMessage(response, "Falha ao remover item."));
       setStatus("Item removido do Meu Dia.");
       await refreshData();
     });
@@ -181,7 +181,7 @@ export function Dashboard({
           }))
         })
       });
-      if (!response.ok) return void setStatus("Falha ao salvar jornada.");
+      if (!response.ok) return void setStatus(await readErrorMessage(response, "Falha ao salvar jornada."));
       setStatus("Jornada atualizada.");
       await refreshData();
     });
@@ -191,7 +191,7 @@ export function Dashboard({
     runAsync(async () => {
       const endpoint = mode === "generate" ? "/api/plan/generate" : "/api/plan/replan";
       const response = await fetch(`${endpoint}?date=${data.date}`, { method: "POST" });
-      if (!response.ok) return void setStatus("Falha ao planejar.");
+      if (!response.ok) return void setStatus(await readErrorMessage(response, "Falha ao planejar."));
       setStatus(mode === "generate" ? "Planejamento gerado." : "Planejamento recalculado.");
       await refreshData();
     });
@@ -200,7 +200,7 @@ export function Dashboard({
   function syncOutlook() {
     runAsync(async () => {
       const response = await fetch(`/api/calendar/events?date=${data.date}`);
-      if (!response.ok) return void setStatus("Falha ao sincronizar Outlook.");
+      if (!response.ok) return void setStatus(await readErrorMessage(response, "Falha ao sincronizar Outlook."));
       setStatus("Outlook sincronizado.");
       await refreshData();
     });
@@ -213,7 +213,7 @@ export function Dashboard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ taskId: task.id, label: task.title, type: "TASK" })
       });
-      if (!response.ok) return void setStatus("Falha ao iniciar temporizador.");
+      if (!response.ok) return void setStatus(await readErrorMessage(response, "Falha ao iniciar temporizador."));
       setStatus(`Timer iniciado para ${task.title}.`);
       await refreshData();
     });
@@ -222,7 +222,7 @@ export function Dashboard({
   function stopTimer() {
     runAsync(async () => {
       const response = await fetch("/api/timer/stop", { method: "POST" });
-      if (!response.ok) return void setStatus("Falha ao parar timer.");
+      if (!response.ok) return void setStatus(await readErrorMessage(response, "Falha ao parar timer."));
       setStatus("Tempo registrado.");
       await refreshData();
     });
@@ -243,7 +243,7 @@ export function Dashboard({
           type: "AWAY"
         })
       });
-      if (!response.ok) return void setStatus("Falha ao registrar ausencia.");
+      if (!response.ok) return void setStatus(await readErrorMessage(response, "Falha ao registrar ausencia."));
       setStatus("Ausencia registrada.");
       await refreshData();
     });
@@ -258,7 +258,7 @@ export function Dashboard({
           status: task.status === "COMPLETED" ? "PENDING" : "COMPLETED"
         })
       });
-      if (!response.ok) return void setStatus("Falha ao atualizar tarefa.");
+      if (!response.ok) return void setStatus(await readErrorMessage(response, "Falha ao atualizar tarefa."));
       setStatus(task.status === "COMPLETED" ? "Tarefa reaberta." : "Tarefa concluida.");
       await refreshData();
     });
@@ -572,4 +572,16 @@ function translatePriority(priority: Priority) {
   if (priority === "HIGH") return "Alta";
   if (priority === "LOW") return "Baixa";
   return "Media";
+}
+
+async function readErrorMessage(response: Response, fallback: string) {
+  try {
+    const payload = await response.json();
+    if (payload?.error) {
+      return `${fallback} ${payload.error}`;
+    }
+  } catch {
+    return fallback;
+  }
+  return fallback;
 }

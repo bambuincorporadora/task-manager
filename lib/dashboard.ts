@@ -1,13 +1,14 @@
 import { prisma } from "@/lib/db";
 import { getPlanForDate, getOrCreateSchedule } from "@/lib/planner";
-import { parseDateParam, startOfDay } from "@/lib/time";
+import { currentDateInTimeZone, parseDateParam, startOfDay, zonedDayRange } from "@/lib/time";
 import type { DashboardData, ProjectSummary, TaskSummary, TimeEntrySummary } from "@/lib/types";
 
 export async function getDashboardData(userId: string, dateParam?: string): Promise<DashboardData> {
-  const date = parseDateParam(dateParam);
+  const schedule = await getOrCreateSchedule(userId);
+  const date = dateParam ? parseDateParam(dateParam) : currentDateInTimeZone(schedule.timezone);
+  const dayRange = zonedDayRange(date, schedule.timezone);
 
-  const [schedule, tasks, projects, myDayItems, timeEntries, activeTimer, plan] = await Promise.all([
-    getOrCreateSchedule(userId),
+  const [tasks, projects, myDayItems, timeEntries, activeTimer, plan] = await Promise.all([
     prisma.task.findMany({
       where: { userId },
       include: {
@@ -56,8 +57,8 @@ export async function getDashboardData(userId: string, dateParam?: string): Prom
       where: {
         userId,
         startedAt: {
-          gte: startOfDay(date),
-          lte: new Date(`${date}T23:59:59.999Z`)
+          gte: dayRange.start,
+          lte: dayRange.end
         }
       },
       include: {
