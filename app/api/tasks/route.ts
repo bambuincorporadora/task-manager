@@ -8,15 +8,29 @@ const createTaskSchema = z.object({
   title: z.string().min(1),
   description: z.string().optional().nullable(),
   durationMinutes: z.number().int().min(15),
+  remainingMinutes: z.number().int().min(0).optional(),
   priority: z.nativeEnum(TaskPriority),
-  splittable: z.boolean().default(true)
+  splittable: z.boolean().default(true),
+  projectId: z.string().cuid().nullable().optional(),
+  projectPhase: z.string().nullable().optional(),
+  isImportant: z.boolean().default(false),
+  isUrgent: z.boolean().default(false),
+  dueDate: z.string().datetime().nullable().optional()
 });
 
 export async function GET() {
   const user = await requireUser();
   const tasks = await prisma.task.findMany({
     where: { userId: user.id },
-    orderBy: [{ createdAt: "desc" }]
+    include: {
+      project: {
+        select: {
+          id: true,
+          name: true
+        }
+      }
+    },
+    orderBy: [{ status: "asc" }, { priority: "asc" }, { createdAt: "desc" }]
   });
   return ok(tasks);
 }
@@ -31,9 +45,14 @@ export async function POST(request: Request) {
         title: payload.title,
         description: payload.description,
         durationMinutes: payload.durationMinutes,
-        remainingMinutes: payload.durationMinutes,
+        remainingMinutes: payload.remainingMinutes ?? payload.durationMinutes,
         priority: payload.priority,
-        splittable: payload.splittable
+        splittable: payload.splittable,
+        projectId: payload.projectId,
+        projectPhase: payload.projectPhase,
+        isImportant: payload.isImportant,
+        isUrgent: payload.isUrgent,
+        dueDate: payload.dueDate ? new Date(payload.dueDate) : null
       }
     });
     return ok(task, { status: 201 });

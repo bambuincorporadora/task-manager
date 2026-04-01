@@ -2,22 +2,25 @@ import {
   Prisma,
   TaskPriority,
   type CalendarBusySlot,
+  type MyDayItem,
+  type TimeEntry,
   type WorkInterval,
   type WorkSchedule
 } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { dateToMinute, minuteToDate, nextBusinessDay, startOfDay } from "@/lib/time";
+import { dateToMinute, formatDateOnly, minuteToDate, nextBusinessDay, startOfDay } from "@/lib/time";
 
 type ScheduleWithIntervals = WorkSchedule & { intervals: WorkInterval[] };
-type PlannerTask = Prisma.TaskGetPayload<{
-  select: {
-    id: true;
-    title: true;
-    priority: true;
-    remainingMinutes: true;
-    splittable: true;
-    dueDate: true;
-    status: true;
+type PlanningItem = Prisma.MyDayItemGetPayload<{
+  include: {
+    task: {
+      select: {
+        id: true;
+        title: true;
+        priority: true;
+        splittable: true;
+      };
+    };
   };
 }>;
 
@@ -28,6 +31,7 @@ type Slot = {
 
 type GeneratedBlock = {
   taskId: string;
+  myDayItemId: string;
   startMinute: number;
   endMinute: number;
   durationMinutes: number;
@@ -87,33 +91,55 @@ export async function getOrCreateSchedule(userId: string) {
 
 export async function generatePlanForDate(userId: string, date: string, source: "MANUAL" | "REPLAN") {
   const schedule = await getOrCreateSchedule(userId);
-  const tasks = await prisma.task.findMany({
-    where: {
-      userId,
-      status: { not: "COMPLETED" },
-      remainingMinutes: { gt: 0 }
-    },
-    orderBy: [{ createdAt: "asc" }]
-  });
-  const busySlots = await prisma.calendarBusySlot.findMany({
-    where: {
-      userId,
-      startAt: { gte: startOfDay(date) }
-    },
-    orderBy: [{ startAt: "asc" }]
-  });
+  const [myDayItems, busySlots, awayEntries] = await Promise.all([
+    prisma.myDayItem.findMany({
+      where: {
+        userId,
+        date: {
+          gte: startOfDay(date)
+        }
+      },
+      include: {
+        task: {
+          select: {
+            id: true,
+            title: true,
+            priority: true,
+            splittable: true
+          }
+        }
+      },
+      orderBy: [{ date: "asc" }, { sortOrder: "asc" }, { createdAt: "asc" }]
+    }),
+    prisma.calendarBusySlot.findMany({
+      where: {
+        userId,
+        startAt: { gte: startOfDay(date) }
+      },
+      orderBy: [{ startAt: "asc" }]
+    }),
+    prisma.timeEntry.findMany({
+      where: {
+        userId,
+        type: "AWAY",
+        startedAt: { gte: startOfDay(date) }
+      },
+      orderBy: [{ startedAt: "asc" }]
+    })
+  ]);
 
-  const allocation = allocateTasks(tasks, schedule, busySlots, date, source);
+  const allocation = allocateMyDayItems(myDayItems, schedule, busySlots, awayEntries, date, source);
   if (!allocation.has(date)) {
     allocation.set(date, []);
   }
+
   await persistPlan(userId, allocation, source);
   return getPlanForDate(userId, date);
 }
 
 export async function getPlanForDate(userId: string, date: string) {
   const schedule = await getOrCreateSchedule(userId);
-  const [planDay, busySlots] = await Promise.all([
+  const [planDay, busySlots, awayEntries] = await Promise.all([
     prisma.planDay.findUnique({
       where: {
         userId_date: {
@@ -145,6 +171,24 @@ export async function getPlanForDate(userId: string, date: string) {
         }
       },
       orderBy: [{ startAt: "asc" }]
+    }),
+    prisma.timeEntry.findMany({
+      where: {
+        userId,
+        type: "AWAY",
+        startedAt: {
+          gte: startOfDay(date),
+          lte: new Date(`${date}T23:59:59.999Z`)
+        }
+      },
+      orderBy: [{ startedAt: "asc" }],
+      include: {
+        task: {
+          select: {
+            title: true
+          }
+        }
+      }
     })
   ]);
 
@@ -157,10 +201,23 @@ export async function getPlanForDate(userId: string, date: string) {
     endMinute: dateToMinute(slot.endAt)
   }));
 
+  const normalizedAwayEntries = awayEntries.map((entry) => ({
+    id: entry.id,
+    taskId: entry.taskId,
+    type: entry.type,
+    label: entry.label,
+    note: entry.note,
+    startedAt: entry.startedAt.toISOString(),
+    endedAt: entry.endedAt.toISOString(),
+    durationMinutes: entry.durationMinutes,
+    taskTitle: entry.task?.title ?? null
+  }));
+
   const blocks =
     planDay?.plannedBlocks.map((block) => ({
       id: block.id,
       taskId: block.taskId,
+      myDayItemId: block.myDayItemId,
       startAt: block.startAt.toISOString(),
       endAt: block.endAt.toISOString(),
       startMinute: dateToMinute(block.startAt),
@@ -186,6 +243,14 @@ export async function getPlanForDate(userId: string, date: string) {
       startMinute: slot.startMinute,
       endMinute: slot.endMinute
     })),
+    ...normalizedAwayEntries.map((entry) => ({
+      id: entry.id,
+      kind: "away" as const,
+      title: entry.label,
+      subtitle: entry.note || "Ausencia registrada",
+      startMinute: dateToMinute(new Date(entry.startedAt)),
+      endMinute: dateToMinute(new Date(entry.endedAt))
+    })),
     ...blocks.map((block) => ({
       id: block.id,
       kind: "task" as const,
@@ -201,50 +266,54 @@ export async function getPlanForDate(userId: string, date: string) {
     id: planDay?.id ?? null,
     blocks,
     busySlots: normalizedBusySlots,
+    awayEntries: normalizedAwayEntries,
     timeline
   };
 }
 
-function allocateTasks(
-  tasks: PlannerTask[],
+function allocateMyDayItems(
+  items: PlanningItem[],
   schedule: ScheduleWithIntervals,
   busySlots: CalendarBusySlot[],
+  awayEntries: TimeEntry[],
   startDate: string,
   source: "MANUAL" | "REPLAN"
 ) {
-  const sortedTasks = [...tasks].sort((left, right) => {
-    const priorityDiff = PRIORITY_WEIGHT[left.priority] - PRIORITY_WEIGHT[right.priority];
+  const sortedItems = [...items].sort((left, right) => {
+    const dateDiff = left.date.getTime() - right.date.getTime();
+    if (dateDiff !== 0) return dateDiff;
+    const priorityDiff = PRIORITY_WEIGHT[left.task.priority] - PRIORITY_WEIGHT[right.task.priority];
     if (priorityDiff !== 0) return priorityDiff;
-    const leftDue = left.dueDate?.getTime() ?? Number.MAX_SAFE_INTEGER;
-    const rightDue = right.dueDate?.getTime() ?? Number.MAX_SAFE_INTEGER;
-    return leftDue - rightDue;
+    return left.sortOrder - right.sortOrder;
   });
 
   const perDay = new Map<string, GeneratedBlock[]>();
 
-  for (const task of sortedTasks) {
-    let currentDate = startDate;
-    let remaining = task.remainingMinutes;
+  for (const item of sortedItems) {
+    let currentDate = maxDate(startDate, formatDateOnly(item.date));
+    let remaining = item.targetMinutes;
     let sequence = 0;
 
     while (remaining > 0) {
-      const baseSlots = buildFreeSlots(schedule, busySlots, currentDate);
+      const baseSlots = buildFreeSlots(schedule, busySlots, awayEntries, currentDate);
       const existing = perDay.get(currentDate) ?? [];
       const freeSlots = subtractPlannedBlocks(baseSlots, existing);
       let allocatedAny = false;
 
       for (const slot of freeSlots) {
         if (remaining <= 0) break;
+
         const slotMinutes = slot.endMinute - slot.startMinute;
         if (slotMinutes <= 0) continue;
-        if (!task.splittable && remaining > slotMinutes) continue;
-        if (task.priority === "LOW" && slotMinutes < 30) continue;
+        if (!item.task.splittable && remaining > slotMinutes) continue;
+        if (item.task.priority === "LOW" && slotMinutes < 30) continue;
 
         let allocationSize = Math.min(remaining, slotMinutes);
-        if (task.priority === "MEDIUM" && allocationSize < 30) continue;
+        if (item.task.priority === "MEDIUM" && allocationSize < 30) continue;
 
         const block: GeneratedBlock = {
-          taskId: task.id,
+          taskId: item.taskId,
+          myDayItemId: item.id,
           startMinute: slot.startMinute,
           endMinute: slot.startMinute + allocationSize,
           durationMinutes: allocationSize,
@@ -256,7 +325,6 @@ function allocateTasks(
         existing.push(block);
         existing.sort((left, right) => left.startMinute - right.startMinute);
         perDay.set(currentDate, existing);
-
         remaining -= allocationSize;
         sequence += 1;
         allocatedAny = true;
@@ -264,7 +332,7 @@ function allocateTasks(
 
       if (remaining > 0) {
         currentDate = nextBusinessDay(currentDate);
-        if (!allocatedAny && task.priority === "HIGH") {
+        if (!allocatedAny && item.task.priority === "HIGH") {
           continue;
         }
       }
@@ -277,6 +345,7 @@ function allocateTasks(
 function buildFreeSlots(
   schedule: ScheduleWithIntervals,
   busySlots: CalendarBusySlot[],
+  awayEntries: TimeEntry[],
   date: string
 ) {
   const occupied: Slot[] = [
@@ -289,6 +358,12 @@ function buildFreeSlots(
       .map((slot) => ({
         startMinute: dateToMinute(slot.startAt),
         endMinute: dateToMinute(slot.endAt)
+      })),
+    ...awayEntries
+      .filter((entry) => entry.startedAt.toISOString().startsWith(date))
+      .map((entry) => ({
+        startMinute: dateToMinute(entry.startedAt),
+        endMinute: dateToMinute(entry.endedAt)
       }))
   ].sort((left, right) => left.startMinute - right.startMinute);
 
@@ -388,6 +463,7 @@ async function persistPlan(
           data: blocks.map((block) => ({
             userId,
             taskId: block.taskId,
+            myDayItemId: block.myDayItemId,
             planDayId: planDay.id,
             startAt: minuteToDate(date, block.startMinute),
             endAt: minuteToDate(date, block.endMinute),
@@ -399,6 +475,9 @@ async function persistPlan(
         });
       }
     }
-
   });
+}
+
+function maxDate(left: string, right: string) {
+  return left >= right ? left : right;
 }

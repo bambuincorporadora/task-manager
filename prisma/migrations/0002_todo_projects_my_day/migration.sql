@@ -1,0 +1,99 @@
+CREATE TYPE "TimeEntryType" AS ENUM ('TASK', 'AWAY');
+
+CREATE TABLE "Project" (
+  "id" TEXT NOT NULL,
+  "userId" TEXT NOT NULL,
+  "name" TEXT NOT NULL,
+  "description" TEXT,
+  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updatedAt" TIMESTAMP(3) NOT NULL,
+  CONSTRAINT "Project_pkey" PRIMARY KEY ("id")
+);
+
+CREATE TABLE "MyDayItem" (
+  "id" TEXT NOT NULL,
+  "userId" TEXT NOT NULL,
+  "taskId" TEXT NOT NULL,
+  "date" TIMESTAMP(3) NOT NULL,
+  "targetMinutes" INTEGER NOT NULL,
+  "notes" TEXT,
+  "sortOrder" INTEGER NOT NULL DEFAULT 0,
+  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updatedAt" TIMESTAMP(3) NOT NULL,
+  CONSTRAINT "MyDayItem_pkey" PRIMARY KEY ("id")
+);
+
+CREATE TABLE "TimeEntry" (
+  "id" TEXT NOT NULL,
+  "userId" TEXT NOT NULL,
+  "taskId" TEXT,
+  "type" "TimeEntryType" NOT NULL,
+  "label" TEXT NOT NULL,
+  "note" TEXT,
+  "startedAt" TIMESTAMP(3) NOT NULL,
+  "endedAt" TIMESTAMP(3) NOT NULL,
+  "durationMinutes" INTEGER NOT NULL,
+  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updatedAt" TIMESTAMP(3) NOT NULL,
+  CONSTRAINT "TimeEntry_pkey" PRIMARY KEY ("id")
+);
+
+CREATE TABLE "ActiveTimer" (
+  "id" TEXT NOT NULL,
+  "userId" TEXT NOT NULL,
+  "taskId" TEXT,
+  "type" "TimeEntryType" NOT NULL,
+  "label" TEXT NOT NULL,
+  "startedAt" TIMESTAMP(3) NOT NULL,
+  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updatedAt" TIMESTAMP(3) NOT NULL,
+  CONSTRAINT "ActiveTimer_pkey" PRIMARY KEY ("id")
+);
+
+ALTER TABLE "Task"
+ADD COLUMN "projectId" TEXT,
+ADD COLUMN "projectPhase" TEXT,
+ADD COLUMN "isImportant" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN "isUrgent" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN "completedAt" TIMESTAMP(3);
+
+ALTER TABLE "PlannedBlock"
+ADD COLUMN "myDayItemId" TEXT;
+
+CREATE UNIQUE INDEX "ActiveTimer_userId_key" ON "ActiveTimer"("userId");
+
+ALTER TABLE "Project"
+ADD CONSTRAINT "Project_userId_fkey"
+FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+ALTER TABLE "Task"
+ADD CONSTRAINT "Task_projectId_fkey"
+FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+ALTER TABLE "MyDayItem"
+ADD CONSTRAINT "MyDayItem_userId_fkey"
+FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+ALTER TABLE "MyDayItem"
+ADD CONSTRAINT "MyDayItem_taskId_fkey"
+FOREIGN KEY ("taskId") REFERENCES "Task"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+ALTER TABLE "PlannedBlock"
+ADD CONSTRAINT "PlannedBlock_myDayItemId_fkey"
+FOREIGN KEY ("myDayItemId") REFERENCES "MyDayItem"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+ALTER TABLE "TimeEntry"
+ADD CONSTRAINT "TimeEntry_userId_fkey"
+FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+ALTER TABLE "TimeEntry"
+ADD CONSTRAINT "TimeEntry_taskId_fkey"
+FOREIGN KEY ("taskId") REFERENCES "Task"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+ALTER TABLE "ActiveTimer"
+ADD CONSTRAINT "ActiveTimer_userId_fkey"
+FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+ALTER TABLE "ActiveTimer"
+ADD CONSTRAINT "ActiveTimer_taskId_fkey"
+FOREIGN KEY ("taskId") REFERENCES "Task"("id") ON DELETE SET NULL ON UPDATE CASCADE;

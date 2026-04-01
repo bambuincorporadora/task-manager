@@ -11,7 +11,12 @@ const updateTaskSchema = z.object({
   remainingMinutes: z.number().int().min(0).optional(),
   priority: z.nativeEnum(TaskPriority).optional(),
   status: z.nativeEnum(TaskStatus).optional(),
-  splittable: z.boolean().optional()
+  splittable: z.boolean().optional(),
+  projectId: z.string().cuid().nullable().optional(),
+  projectPhase: z.string().nullable().optional(),
+  isImportant: z.boolean().optional(),
+  isUrgent: z.boolean().optional(),
+  dueDate: z.string().datetime().nullable().optional()
 });
 
 export async function PATCH(
@@ -33,7 +38,16 @@ export async function PATCH(
 
     const task = await prisma.task.update({
       where: { id },
-      data: payload
+      data: {
+        ...payload,
+        dueDate: payload.dueDate === undefined ? undefined : payload.dueDate ? new Date(payload.dueDate) : null,
+        completedAt:
+          payload.status === "COMPLETED"
+            ? new Date()
+            : payload.status
+              ? null
+              : undefined
+      }
     });
     return ok(task);
   } catch (error) {
