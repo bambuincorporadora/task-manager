@@ -12,11 +12,12 @@ export default async function Home() {
       <main className="page-shell">
         <section className="hero-card auth-card">
           <div className="hero-copy">
-            <span className="eyebrow">Outlook-aware planning</span>
-            <h1>Planejamento diário sem poluir o calendário oficial.</h1>
+            <span className="eyebrow">Microsoft To Do + Planner</span>
+            <h1>Planejamento operacional com cara de produto, não de planilha.</h1>
             <p>
-              Conecte a conta Microsoft 365, mantenha tarefas no sistema e gere
-              blocos de tempo inteligentes com base na sua jornada e reuniões.
+              Conecte a conta Microsoft 365, mantenha tarefas e projetos fora do
+              calendário oficial e transforme o seu dia em blocos de execução com
+              contexto real de jornada, reuniões e tempo rastreado.
             </p>
             <div className="button-row" style={{ justifyContent: "center", marginTop: 24 }}>
               <a className="button" href="/api/auth/microsoft/start">
